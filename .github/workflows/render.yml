@@ -1,0 +1,68 @@
+name: render-video
+on:
+  workflow_dispatch:
+    inputs:
+      komposisi:
+        description: "Preview = draf kecil, Video = final 1080p"
+        type: choice
+        options: [Preview, Video]
+        default: Preview
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        bab: [05_udin, 06_udin_bab2, 07_udin_bab3, 08_udin_bab4, 09_udin_bab5]
+        bagian: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: unzip -q udin_bab1-5_FINAL.zip -d proyek
+      - name: Render potongan
+        working-directory: proyek
+        env:
+          VIDEO: ${{ matrix.bab }}
+          REMOTION_LOOK: full
+        run: |
+          npm install --no-audit --no-fund
+          case "$VIDEO" in
+            05_udin) N=1776 ;;
+            06_udin_bab2) N=1665 ;;
+            07_udin_bab3) N=1641 ;;
+            08_udin_bab4) N=1710 ;;
+            09_udin_bab5) N=1812 ;;
+          esac
+          A=$(( N * ${{ matrix.bagian }} / 4 ))
+          B=$(( N * (${{ matrix.bagian }} + 1) / 4 - 1 ))
+          npx remotion render src/index.ts ${{ inputs.komposisi }} out/${VIDEO}_${{ matrix.bagian }}.mp4 --frames=$A-$B --gl=swangle --muted
+      - uses: actions/upload-artifact@v4
+        with:
+          name: potongan-${{ matrix.bab }}-${{ matrix.bagian }}
+          path: proyek/out/*.mp4
+  gabung:
+    needs: render
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: unzip -q udin_bab1-5_FINAL.zip -d proyek
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: potongan-*
+          path: potongan
+          merge-multiple: true
+      - name: Gabung video dan SFX
+        run: |
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          for v in 05_udin 06_udin_bab2 07_udin_bab3 08_udin_bab4 09_udin_bab5; do
+            for i in 0 1 2 3; do echo "file 'potongan/${v}_${i}.mp4'" >> video.txt; done
+            echo "file 'proyek/public/${v}/sfx.wav'" >> audio.txt
+          done
+          ffmpeg -f concat -safe 0 -i video.txt -f concat -safe 0 -i audio.txt -c:v copy -c:a aac -b:a 192k -shortest video_lengkap.mp4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: video-lengkap
+          path: video_lengkap.mp4
